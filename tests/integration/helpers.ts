@@ -35,3 +35,9 @@ export async function purgeQueues(): Promise<void> {
   }
   await connection.close();
 }
+
+// Children first: foreign keys forbid deleting a parent row that still has children.
+export async function resetDatabase(db: Db): Promise<void> {
+  await db.deleteFrom('report_replies').execute();
+  await db.deleteFrom('reports').execute();
+}
