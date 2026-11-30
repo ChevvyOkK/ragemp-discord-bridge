@@ -1,0 +1,58 @@
+services:
+  mariadb:
+    image: mariadb:11.4
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: ${DB_NAME}
+      MARIADB_USER: ${DB_USER}
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    # 3307: the game server's own MariaDB usually takes 3306 on the same machine.
+    ports:
+      - '127.0.0.1:${DB_PORT}:3306'
+    volumes:
+      - mariadb-data:/var/lib/mysql
+      - ./docker/mariadb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD', 'healthcheck.sh', '--connect', '--innodb_initialized']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: bridge
+      RABBITMQ_DEFAULT_PASS: ${DB_PASSWORD}
+    ports:
+      - '127.0.0.1:5672:5672'
+      # Management UI: http://localhost:15672
+      - '127.0.0.1:15672:15672'
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # The bot itself. Not started by default: `docker compose --profile bot up -d`.
+  bot:
+    profiles: ['bot']
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_HOST: mariadb
+      DB_PORT: 3306
+      AMQP_URL: amqp://bridge:${DB_PASSWORD}@rabbitmq:5672
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+volumes:
+  mariadb-data:
+  rabbitmq-data:
