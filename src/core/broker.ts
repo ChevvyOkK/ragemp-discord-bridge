@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import amqp, { type ChannelModel, type ConfirmChannel, type ConsumeMessage } from 'amqplib';
 import type { z } from 'zod';
-import { QUEUES } from '../contract/messages.js';
+import { QUEUES, type ToGameMessage } from '../contract/messages.js';
 import type { Logger } from './logger.js';
 
 const DEAD_LETTER_EXCHANGE = 'dead-letters';
@@ -91,4 +91,13 @@ function parseJson(content: Buffer): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** Publishes to the game server, with the payload checked against the contract at compile time. */
+export function publishToGame<Type extends ToGameMessage['type']>(
+  broker: Broker,
+  type: Type,
+  payload: Extract<ToGameMessage, { type: Type }>['payload'],
+): Promise<void> {
+  return broker.publish(QUEUES.toGame, type, payload);
 }

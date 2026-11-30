@@ -1,10 +1,14 @@
 import 'dotenv/config';
 import { Client, Events, GatewayIntentBits } from 'discord.js';
 import { sql } from 'kysely';
-import { connectBroker } from './core/broker.js';
+import { QUEUES, toBridgeMessage, type ToBridgeMessage } from './contract/messages.js';
+import { connectBroker, publishToGame } from './core/broker.js';
 import { loadConfig } from './core/config.js';
 import { createDb } from './core/db.js';
 import { logger } from './core/logger.js';
+import { registerReports } from './modules/reports/reports.discord.js';
+import { ReportsRepository } from './modules/reports/reports.repository.js';
+import { ReportsService } from './modules/reports/reports.service.js';
 
 const config = loadConfig(process.env);
 logger.level = config.logLevel;
@@ -18,7 +22,46 @@ logger.info('RabbitMQ connected');
 
 // Guilds only: the bot reads no message content, it works through slash commands and buttons.
 const discord = new Client({ intents: [GatewayIntentBits.Guilds] });
-discord.once(Events.ClientReady, (client) => logger.info(`Discord ready as ${client.user.tag}`));
+
+// Composition root: every dependency is created here and passed in explicitly.
+const reportsService = new ReportsService(new ReportsRepository(db), {
+  sendReply: (report, adminName, text) =>
+    publishToGame(broker, 'report.reply', {
+      reportId: report.id,
+      characterId: report.characterId,
+      adminName,
+      text,
+    }),
+  sendClosed: (report, adminName) =>
+    publishToGame(broker, 'report.closed', {
+      reportId: report.id,
+      characterId: report.characterId,
+      adminName,
+    }),
+});
+const reports = registerReports(discord, reportsService, config.discord, logger);
+
+// The message type decides the handler. A switch over the contract's union: TypeScript narrows
+// `message.payload` in each branch.
+async function route(message: ToBridgeMessage): Promise<void> {
+  switch (message.type) {
+    case 'report.created':
+      return reports.onReportCreated(message);
+    case 'report.reply_undelivered':
+      return reports.onReplyUndelivered(message.payload.reportId);
+    case 'alert.raised':
+    case 'admin.action':
+    case 'link.requested':
+      logger.warn({ type: message.type }, 'No handler for this message type yet');
+      return;
+  }
+}
+
+discord.once(Events.ClientReady, (client) => {
+  logger.info(`Discord ready as ${client.user.tag}`);
+  // Consume only once Discord is ready: handlers post to channels.
+  void broker.consume(QUEUES.toBridge, toBridgeMessage, route);
+});
 await discord.login(config.discord.token);
 
 // Docker sends SIGTERM on stop: finish the message in hand and close connections instead of being killed.
