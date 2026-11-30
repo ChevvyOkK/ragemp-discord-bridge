@@ -32,7 +32,35 @@ export interface ReportRepliesTable {
   created_at: Generated<Date>;
 }
 
+export interface FeedPostsTable {
+  id: Generated<number>;
+  message_id: string;
+  kind: 'alert' | 'admin_action';
+  discord_message_id: string | null;
+  created_at: Generated<Date>;
+}
+
+export interface LinkCodesTable {
+  id: Generated<number>;
+  message_id: string;
+  code: string;
+  account_id: number;
+  expires_at: Date;
+  used_at: Date | null;
+  created_at: Generated<Date>;
+}
+
+export interface AccountLinksTable {
+  id: Generated<number>;
+  account_id: number;
+  discord_id: string;
+  created_at: Generated<Date>;
+}
+
 export interface Database {
   reports: ReportsTable;
   report_replies: ReportRepliesTable;
+  feed_posts: FeedPostsTable;
+  link_codes: LinkCodesTable;
+  account_links: AccountLinksTable;
 }

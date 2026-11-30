@@ -40,4 +40,7 @@ export async function purgeQueues(): Promise<void> {
 export async function resetDatabase(db: Db): Promise<void> {
   await db.deleteFrom('report_replies').execute();
   await db.deleteFrom('reports').execute();
+  await db.deleteFrom('feed_posts').execute();
+  await db.deleteFrom('link_codes').execute();
+  await db.deleteFrom('account_links').execute();
 }
