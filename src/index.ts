@@ -9,6 +9,9 @@ import { logger } from './core/logger.js';
 import { registerReports } from './modules/reports/reports.discord.js';
 import { ReportsRepository } from './modules/reports/reports.repository.js';
 import { ReportsService } from './modules/reports/reports.service.js';
+import { publishCommands, registerStats } from './modules/stats/stats.discord.js';
+import { StatsRepository } from './modules/stats/stats.repository.js';
+import { StatsService } from './modules/stats/stats.service.js';
 
 const config = loadConfig(process.env);
 logger.level = config.logLevel;
@@ -40,6 +43,7 @@ const reportsService = new ReportsService(new ReportsRepository(db), {
     }),
 });
 const reports = registerReports(discord, reportsService, config.discord, logger);
+registerStats(discord, new StatsService(new StatsRepository(db)), config.discord, logger);
 
 // The message type decides the handler. A switch over the contract's union: TypeScript narrows
 // `message.payload` in each branch.
@@ -59,6 +63,9 @@ async function route(message: ToBridgeMessage): Promise<void> {
 
 discord.once(Events.ClientReady, (client) => {
   logger.info(`Discord ready as ${client.user.tag}`);
+  publishCommands(client, config.discord).catch((err: unknown) =>
+    logger.error({ err }, 'Publishing slash commands failed'),
+  );
   // Consume only once Discord is ready: handlers post to channels.
   void broker.consume(QUEUES.toBridge, toBridgeMessage, route);
 });
