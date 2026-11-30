@@ -5,14 +5,6 @@ import { ERROR_TEXT } from '../reports/reports.view.js';
 import type { Period, StatsService } from './stats.service.js';
 import { renderStats, statsCommand } from './stats.view.js';
 
-// Guild commands, not global ones: they appear instantly (global ones can take up to an hour) and
-// only on the one server this bot serves. `set` replaces the whole list, so repeating it on every
-// start is idempotent.
-export async function publishCommands(client: Client, config: DiscordConfig): Promise<void> {
-  const guild = await client.guilds.fetch(config.guildId);
-  await guild.commands.set([statsCommand.toJSON()]);
-}
-
 export function registerStats(client: Client, stats: StatsService, config: DiscordConfig, log: Logger) {
   async function onCommand(interaction: ChatInputCommandInteraction): Promise<void> {
     if (!interaction.inCachedGuild() || !interaction.member.roles.cache.has(config.adminRoleId)) {
