@@ -1,128 +1,124 @@
-<div align="center">
+English · [Русский](README.ru.md)
 
 # RAGE MP Discord Bridge
 
-**Discord-бот для RP-сервера: репорты с ответами в игру, статистика тикетов, ленты античита, привязка аккаунта. Связь с игрой через RabbitMQ.**
+**A Discord bot for an RP server: reports with replies delivered into the game, ticket statistics, anticheat feeds, account linking. The link to the game goes through RabbitMQ.**
 
 [![CI](https://github.com/ChevvyOkK/ragemp-discord-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/ChevvyOkK/ragemp-discord-bridge/actions/workflows/ci.yml)
-![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
-![discord.js](https://img.shields.io/badge/discord.js-14-5865f2?logo=discord&logoColor=white)
-![RabbitMQ](https://img.shields.io/badge/RabbitMQ-amqplib-ff6600?logo=rabbitmq&logoColor=white)
-![MariaDB](https://img.shields.io/badge/MariaDB-Kysely-003545?logo=mariadb&logoColor=white)
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
-</div>
+A bot for the game server [ragemp-rp-server](https://github.com/ChevvyOkK/ragemp-rp-server): a player writes `/report` in the game, an admin answers in Discord, and the answer goes back into the game.
 
-Бот для игрового сервера [ragemp-rp-server](https://github.com/ChevvyOkK/ragemp-rp-server): игрок пишет `/report` в игре, админ отвечает в Discord, ответ возвращается в игру.
+Stack: Node.js 22, TypeScript 5, discord.js 14, RabbitMQ (amqplib), MariaDB (Kysely). License: MIT.
 
-## Кратко
+The documents under `docs/` (contract, interview notes) are written in Russian.
 
-- **Надёжная доставка.** Подтверждения (`ack`) после полной обработки, publisher confirms, невалидные сообщения уходят в dead-letter очередь.
-- **Идемпотентность.** Повторная доставка сообщения не создаёт второй тикет, второй пост в ленте или вторую привязку (уникальные индексы по id сообщения).
-- **Гонки закрыты в SQL.** Два админа не возьмут один тикет, код привязки одноразовый: условный `UPDATE`, а не «прочитал, потом записал».
-- **Входящее проверяется.** Каждое сообщение из очереди и всё окружение валидируются схемами zod; упоминания в Discord отключены, имена экранируются.
-- **79 юнит-тестов и 27 интеграционных** на настоящих MariaDB и RabbitMQ в GitHub Actions.
+## Summary
 
-## Содержание
+- **Reliable delivery.** Acknowledgements (`ack`) after full processing, publisher confirms, and invalid messages go to a dead-letter queue.
+- **Idempotency.** A repeated delivery of a message does not create a second ticket, a second feed post or a second link (unique indexes on the message id).
+- **Races are closed in SQL.** Two admins cannot take one ticket, and a link code is single-use: a conditional `UPDATE`, not "read, then write".
+- **Incoming data is validated.** Every message from the queue and the whole environment are validated by zod schemas; Discord mentions are disabled and names are escaped.
+- **79 unit tests and 27 integration tests** on real MariaDB and RabbitMQ in GitHub Actions.
 
-- [Возможности](#возможности)
-- [Архитектура](#архитектура)
-- [Как защищено](#как-защищено)
-- [Запуск](#запуск)
-- [Тесты](#тесты)
-- [Структура проекта](#структура-проекта)
-- [Документация](#документация)
-- [Связанные проекты](#связанные-проекты)
-- [Лицензия](#лицензия)
+## Contents
 
-## Возможности
+- [Features](#features)
+- [Architecture](#architecture)
+- [How it is protected](#how-it-is-protected)
+- [Running](#running)
+- [Tests](#tests)
+- [Project layout](#project-layout)
+- [Documentation](#documentation)
+- [Related projects](#related-projects)
+- [License](#license)
 
-- **Репорты:** игрок пишет `/report` в игре, тикет появляется в Discord с кнопками «Взять», «Ответить», «Закрыть». Ответ админа приходит игроку в игру; если игрок не в сети, тикет показывает, что ответ не доставлен.
-- **Статистика:** `/stats [day|week|month]` для админов, ответ виден только вызвавшему. Создано, закрыто, открыто, медиана и среднее время первого ответа, топ-5 админов по закрытым тикетам, тикеты без ответа дольше часа. Всё считается агрегатами в SQL.
-- **Ленты:** алерты античита (`alert.raised`) попадают в `DISCORD_ALERTS_CHANNEL_ID` эмбедом с цветом по важности (`details.severity`: `low`, `medium`, `high`), действия админов (`admin.action`) в `DISCORD_ADMIN_LOG_CHANNEL_ID`.
-- **Привязка аккаунта:** игрок получает в игре 6-значный код и вводит `/link <код>` в Discord, `/unlink` снимает привязку. Игра получает `link.confirmed`. Обе команды отвечают только вызвавшему.
+## Features
 
-## Архитектура
+- **Reports:** a player writes `/report` in the game, and a ticket appears in Discord with the buttons "Take", "Reply", "Close". The admin's reply reaches the player in the game; if the player is offline, the ticket shows that the reply was not delivered.
+- **Statistics:** `/stats [day|week|month]` for admins, the answer is visible only to the caller. Created, closed, open, median and mean time to first reply, the top 5 admins by closed tickets, tickets with no reply for more than an hour. Everything is computed by aggregates in SQL.
+- **Feeds:** anticheat alerts (`alert.raised`) go to `DISCORD_ALERTS_CHANNEL_ID` as an embed colored by severity (`details.severity`: `low`, `medium`, `high`), and admin actions (`admin.action`) go to `DISCORD_ADMIN_LOG_CHANNEL_ID`.
+- **Account linking:** the player gets a 6-digit code in the game and enters `/link <code>` in Discord; `/unlink` removes the link. The game receives `link.confirmed`. Both commands answer only the caller.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-  Game["ragemp-rp-server<br/>игровой сервер"] -->|"bridge.inbox<br/>report.created, alert.raised,<br/>admin.action, link.requested"| MQ{{"RabbitMQ"}}
+  Game["ragemp-rp-server<br/>game server"] -->|"bridge.inbox<br/>report.created, alert.raised,<br/>admin.action, link.requested"| MQ{{"RabbitMQ"}}
   MQ -->|"game.inbox<br/>report.reply, report.closed,<br/>link.confirmed"| Game
-  MQ -.->|"невалидные и отклонённые"| DLQ[("dead-letters")]
+  MQ -.->|"invalid and rejected"| DLQ[("dead-letters")]
   MQ <--> Bot
-  subgraph Bot["Бот (Node.js)"]
-    Broker["core/broker.ts<br/>проверка схем zod"] --> Modules["modules: reports, stats,<br/>feeds, links"]
+  subgraph Bot["Bot (Node.js)"]
+    Broker["core/broker.ts<br/>zod schema checks"] --> Modules["modules: reports, stats,<br/>feeds, links"]
     Modules --> DB[("MariaDB")]
-    Modules <--> Discord["discord.js<br/>slash-команды, кнопки, модалки"]
+    Modules <--> Discord["discord.js<br/>slash commands, buttons, modals"]
   end
 ```
 
-Каждый модуль разделён на слои: `*.discord.ts` (обработчики Discord), `*.service.ts` (правила), `*.repository.ts` (SQL), `*.view.ts` (эмбеды и кнопки). Контракт сообщений и гарантии доставки описаны в [docs/contract.md](docs/contract.md).
+Each module is split into layers: `*.discord.ts` (Discord handlers), `*.service.ts` (rules), `*.repository.ts` (SQL), `*.view.ts` (embeds and buttons). The message contract and the delivery guarantees are described in [docs/contract.md](docs/contract.md) (in Russian).
 
-## Как защищено
+## How it is protected
 
-- **Не больше одного раза в эффекте.** Доставка «хотя бы один раз», поэтому обработчики идемпотентны: лента защищена `UNIQUE` по id сообщения, тикет создаётся один раз на одно сообщение.
-- **Одноразовый код привязки.** Код погашается условным `UPDATE`, живёт не дольше 10 минут, на пользователя не больше 5 неверных попыток за 15 минут.
-- **Два админа, один тикет.** Взять тикет можно только условным `UPDATE`; проигравший гонку получает отказ.
-- **Чужой текст не опасен.** Имена и детали из игры экранируются, упоминания (`@everyone`, роли) отключены.
-- **Ответы только вызвавшему.** `/stats`, `/link`, `/unlink` отвечают эфемерно.
-- **Сломанное сообщение не блокирует очередь.** Не прошедшее схему сразу уходит в `dead-letters`; ошибка обработчика (Discord или база недоступны) повторяется через 5 секунд.
+- **At most once in effect.** Delivery is at-least-once, so the handlers are idempotent: the feed is protected by `UNIQUE` on the message id, and a ticket is created once per message.
+- **A single-use link code.** The code is redeemed by a conditional `UPDATE`, lives no longer than 10 minutes, and a user gets no more than 5 wrong attempts in 15 minutes.
+- **Two admins, one ticket.** A ticket can be taken only by a conditional `UPDATE`; the one who loses the race gets a refusal.
+- **Foreign text is harmless.** Names and details from the game are escaped, and mentions (`@everyone`, roles) are disabled.
+- **Answers only to the caller.** `/stats`, `/link`, `/unlink` answer ephemerally.
+- **A broken message does not block the queue.** A message that fails the schema goes straight to `dead-letters`; a handler error (Discord or the database unavailable) is retried after 5 seconds.
 
-## Запуск
+## Running
 
 ```bash
-cp .env.example .env          # заполнить DISCORD_*: токен бота, id сервера, каналов и роли админов
-docker compose up -d          # MariaDB, RabbitMQ (панель на http://localhost:15672)
+cp .env.example .env          # fill in DISCORD_*: the bot token, the ids of the server, channels and the admin role
+docker compose up -d          # MariaDB, RabbitMQ (management UI at http://localhost:15672)
 npm i
 npm run migrate
 npm run dev
 ```
 
-Или всё в контейнерах: `docker compose --profile bot up -d --build` (multi-stage образ, запуск не от root).
+Or everything in containers: `docker compose --profile bot up -d --build` (a multi-stage image, runs as non-root).
 
-## Тесты
+## Tests
 
-| Команда                    | Что проверяет                                                         |
-| -------------------------- | --------------------------------------------------------------------- |
-| `npm test`                 | 79 юнит-тестов: правила сервисов, схемы сообщений, представления      |
-| `npm run test:integration` | 27 тестов на настоящих MariaDB и RabbitMQ: дубли, гонки, dead-letters |
-| `npm run lint`             | ESLint                                                                |
-| `npm run typecheck`        | `tsc`                                                                 |
+| Command                    | What it checks                                                         |
+| -------------------------- | ---------------------------------------------------------------------- |
+| `npm test`                 | 79 unit tests: service rules, message schemas, views                   |
+| `npm run test:integration` | 27 tests on real MariaDB and RabbitMQ: duplicates, races, dead-letters |
+| `npm run lint`             | ESLint                                                                 |
+| `npm run typecheck`        | `tsc`                                                                  |
 
-В CI всё это идёт на каждый пуш, интеграционные тесты на service-контейнерах MariaDB и RabbitMQ.
+In CI all of this runs on every push, with the integration tests on MariaDB and RabbitMQ service containers.
 
-## Структура проекта
+## Project layout
 
 <details>
-<summary>Папки</summary>
+<summary>Folders</summary>
 
 ```
 src/
-  contract/    схемы сообщений (zod): источник правды для контракта
-  core/        config, logger, db, broker (RabbitMQ), регистрация команд
-  db/          схема Kysely, миграции, раннер
+  contract/    message schemas (zod): the source of truth for the contract
+  core/        config, logger, db, broker (RabbitMQ), command registration
+  db/          Kysely schema, migrations, runner
   modules/
-    reports/   тикеты и ответы
-    stats/     агрегаты по тикетам
-    feeds/     ленты античита и действий админов
-    links/     привязка Discord к аккаунту
-tests/         юнит-тесты; интеграционные на MariaDB и RabbitMQ
+    reports/   tickets and replies
+    stats/     ticket aggregates
+    feeds/     anticheat and admin action feeds
+    links/     linking Discord to an account
+tests/         unit tests; integration tests on MariaDB and RabbitMQ
 docs/          contract.md, interview-notes.md
 ```
 
 </details>
 
-## Документация
+## Documentation
 
-- [docs/contract.md](docs/contract.md): очереди, формат сообщений, гарантии доставки.
-- [docs/interview-notes.md](docs/interview-notes.md): вопросы к собеседованию по каждой фазе разработки (брокер, репорты, статистика, ленты, привязка).
+- [docs/contract.md](docs/contract.md) (in Russian): queues, message format, delivery guarantees.
+- [docs/interview-notes.md](docs/interview-notes.md) (in Russian): interview questions for each development phase (broker, reports, statistics, feeds, linking).
 
-## Связанные проекты
+## Related projects
 
-- [ragemp-rp-server](https://github.com/ChevvyOkK/ragemp-rp-server): игровой сервер на RAGE MP, вторая сторона RabbitMQ-моста.
-- [fivem-rp-economy](https://github.com/ChevvyOkK/fivem-rp-economy) и [menyoo-map-converter](https://github.com/ChevvyOkK/menyoo-map-converter): другие проекты для GTA 5 RP.
+- [ragemp-rp-server](https://github.com/ChevvyOkK/ragemp-rp-server): the game server on RAGE MP, the other side of the RabbitMQ bridge.
+- [fivem-rp-economy](https://github.com/ChevvyOkK/fivem-rp-economy) and [menyoo-map-converter](https://github.com/ChevvyOkK/menyoo-map-converter): other projects for GTA 5 RP.
 
-## Лицензия
+## License
 
 [MIT](LICENSE)
